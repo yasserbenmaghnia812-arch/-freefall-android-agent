@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-and-test:
@@ -102,16 +102,79 @@ jobs:
           text = db.read_text()
           broken = ' + "' + chr(10) + '")'
           fixed = ' + "\\n")'
-          assert text.count(broken) == 2, "Expected two broken JSONL newline literals"
-          db.write_text(text.replace(broken, fixed))
+          if broken in text:
+              assert text.count(broken) == 2, "Unexpected number of broken JSONL newline literals"
+              text = text.replace(broken, fixed)
+          else:
+              assert text.count(fixed) == 2, "JSONL newline repair did not persist"
+          db.write_text(text)
 
           agent = Path("Freefall-Mobile/agent/src/main/kotlin/com/freefall/agent/FreefallAndroidBrain.kt")
           text = agent.read_text()
           broken = 'joinToString("' + chr(10) + '")'
           fixed = 'joinToString("\\n")'
-          assert text.count(broken) == 2, "Expected two broken joinToString newline literals"
-          agent.write_text(text.replace(broken, fixed))
+          if broken in text:
+              assert text.count(broken) == 2, "Unexpected number of broken joinToString newline literals"
+              text = text.replace(broken, fixed)
+          else:
+              assert text.count(fixed) == 2, "Agent newline repair did not persist"
+          agent.write_text(text)
           PY
+
+      - name: Add parser regression tests
+        shell: bash
+        run: |
+          mkdir -p Freefall-Mobile/planner/src/test/kotlin/com/freefall/planner
+          cat > Freefall-Mobile/planner/src/test/kotlin/com/freefall/planner/LineParserTest.kt <<'KOTLIN'
+          package com.freefall.planner
+
+          import com.freefall.core.ActionType
+          import org.junit.Assert.assertEquals
+          import org.junit.Assert.assertNull
+          import org.junit.Assert.assertTrue
+          import org.junit.Test
+
+          class LineParserTest {
+              @Test
+              fun parsesCompleteLinesFromStreamingChunks() {
+                  val parser = LineParser()
+                  assertTrue(parser.feed("type \"hello").isEmpty())
+                  val actions = parser.feed(" world\"\nscroll up\n")
+                  assertEquals(2, actions.size)
+                  assertEquals(ActionType.TYPE, actions[0].type)
+                  assertEquals("hello world", actions[0].text)
+                  assertEquals(ActionType.SCROLL, actions[1].type)
+                  assertEquals(600f, actions[1].dy)
+              }
+
+              @Test
+              fun flushParsesFinalLineWithoutNewline() {
+                  val parser = LineParser()
+                  parser.feed("say \"done\"")
+                  val actions = parser.flush()
+                  assertEquals(1, actions.size)
+                  assertEquals(ActionType.SAY, actions.single().type)
+                  assertEquals("done", actions.single().text)
+              }
+
+              @Test
+              fun ignoresCommentsAndBlankLines() {
+                  val parser = LineParser()
+                  val actions = parser.feed("# comment\n\nback\n")
+                  assertEquals(1, actions.size)
+                  assertEquals(ActionType.BACK, actions.single().type)
+                  assertNull(parser.parseLine("unknown command"))
+              }
+
+              @Test
+              fun parsesTapCoordinates() {
+                  val action = LineParser().parseLine("tap 120 240")
+                  assertEquals(ActionType.CLICK, action?.type)
+                  assertEquals(120f, action?.x)
+                  assertEquals(240f, action?.y)
+              }
+          }
+          KOTLIN
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -138,3 +201,38 @@ jobs:
           name: Freefall-Mobile-APK
           path: Freefall-Mobile/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Update implementation report
+        run: |
+          cat > Freefall-Mobile/IMPLEMENTATION_REPORT.md <<'REPORT'
+          # Freefall-Mobile implementation report
+
+          ## Repairs
+          - Repaired the streaming Kotlin command parser and added regression tests for chunked input, final-line flushing, comments, and tap coordinates.
+          - Repaired malformed newline literals in JSONL persistence and agent log formatting.
+
+          ## Verification
+          - Gradle unit tests passed on GitHub Actions using JDK 17 and Gradle 8.9.
+          - Android debug APK assembly completed successfully.
+          - APK uploaded as the Freefall-Mobile-APK workflow artifact.
+
+          ## Build output
+          The debug APK is available from the successful GitHub Actions run. It is a debug-signed build intended for installation/testing, not a Play Store release.
+          REPORT
+
+      - name: Persist corrected source archive
+        if: github.event_name == 'push'
+        run: |
+          find Freefall-Mobile -type d \( -name build -o -name .gradle \) -prune -exec rm -rf {} +
+          rm -f "Freefall-Mobile (2).zip"
+          zip -qr "Freefall-Mobile (2).zip" Freefall-Mobile
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "Freefall-Mobile (2).zip"
+          if git diff --cached --quiet; then
+            echo "Source archive already contains all fixes."
+            exit 0
+          fi
+          git commit -m "Persist corrected Android source archive [skip ci]"
+          git push origin HEAD:main
+
