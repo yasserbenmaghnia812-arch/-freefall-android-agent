@@ -19,7 +19,6 @@ jobs:
       - name: Extract Android project
         run: unzip -o "Freefall-Mobile (2).zip"
 
-      # Repair the malformed parser contained in the uploaded source archive.
       - name: Fix Kotlin line parser
         shell: bash
         run: |
@@ -37,9 +36,9 @@ jobs:
                   buf.append(chunk)
                   val out = mutableListOf<PlannedAction>()
                   while (true) {
-                      val newlineIndex = buf.indexOf("\\n")
+                      val newlineIndex = buf.indexOf("\n")
                       if (newlineIndex < 0) break
-                      val line = buf.substring(0, newlineIndex).removeSuffix("\\r").trim()
+                      val line = buf.substring(0, newlineIndex).removeSuffix("\r").trim()
                       buf.delete(0, newlineIndex + 1)
                       parseLine(line)?.let(out::add)
                   }
@@ -56,23 +55,23 @@ jobs:
                   val normalized = line.trim()
                   if (normalized.isBlank() || normalized.startsWith("#")) return null
 
-                  val parts = normalized.split(Regex("\\\\s+"), limit = 2)
+                  val parts = normalized.split(Regex("\\s+"), limit = 2)
                   val verb = parts.first().lowercase()
                   val rest = parts.getOrNull(1).orEmpty().trim()
-                  val argument = rest.removeSurrounding("\\\"")
+                  val argument = rest.removeSurrounding("\"")
 
                   return when (verb) {
                       "click", "tap" -> {
-                          val values = rest.split(Regex("\\\\s+")).mapNotNull { it.toFloatOrNull() }
+                          val values = rest.split(Regex("\\s+")).mapNotNull { it.toFloatOrNull() }
                           if (values.size >= 2) {
                               PlannedAction(
                                   ActionType.CLICK,
-                                  "Tap (${values[0].toInt()},${values[1].toInt()})",
+                                  "Tap (" + values[0].toInt() + "," + values[1].toInt() + ")",
                                   x = values[0],
                                   y = values[1]
                               )
                           } else {
-                              PlannedAction(ActionType.CLICK, "Tap \\\"$argument\\\"", targetText = argument)
+                              PlannedAction(ActionType.CLICK, "Tap \"" + argument + "\"", targetText = argument)
                           }
                       }
                       "scroll" -> if (rest.equals("up", ignoreCase = true)) {
@@ -80,11 +79,11 @@ jobs:
                       } else {
                           PlannedAction(ActionType.SCROLL, "Scroll down", dy = -600f)
                       }
-                      "type" -> PlannedAction(ActionType.TYPE, "Type \\\"$argument\\\"", text = argument)
-                      "find" -> PlannedAction(ActionType.FIND, "Find \\\"$argument\\\"", targetText = argument)
-                      "check" -> PlannedAction(ActionType.CHECK, "Check: $argument", targetText = argument)
+                      "type" -> PlannedAction(ActionType.TYPE, "Type \"" + argument + "\"", text = argument)
+                      "find" -> PlannedAction(ActionType.FIND, "Find \"" + argument + "\"", targetText = argument)
+                      "check" -> PlannedAction(ActionType.CHECK, "Check: " + argument, targetText = argument)
                       "say" -> PlannedAction(ActionType.SAY, argument, text = argument)
-                      "launch" -> PlannedAction(ActionType.LAUNCH_APP, "Launch $argument", targetText = argument)
+                      "launch" -> PlannedAction(ActionType.LAUNCH_APP, "Launch " + argument, targetText = argument)
                       "back" -> PlannedAction(ActionType.BACK, "Navigate back")
                       "home" -> PlannedAction(ActionType.HOME, "Go home")
                       else -> null
