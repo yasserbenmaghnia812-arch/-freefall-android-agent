@@ -92,6 +92,28 @@ jobs:
           }
           KOTLIN
 
+      - name: Repair malformed newline literals
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          database = Path("Freefall-Mobile/database/src/main/kotlin/com/freefall/database/LocalJsonDatabase.kt")
+          source = database.read_text()
+          source = re.sub(
+              r'appendText\(json\.encodeToString\((msg|ev)\) \+ "\s*"\)',
+              lambda match: 'appendText(json.encodeToString(' + match.group(1) + ') + "\\n")',
+              source,
+          )
+          database.write_text(source)
+
+          agent = Path("Freefall-Mobile/agent/src/main/kotlin/com/freefall/agent/FreefallAndroidBrain.kt")
+          source = agent.read_text()
+          source = re.sub(r'joinToString\("\s*"\)', 'joinToString("\\n")', source)
+          agent.write_text(source)
+          PY
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
