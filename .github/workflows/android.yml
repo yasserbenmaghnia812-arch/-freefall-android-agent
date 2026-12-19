@@ -11,6 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Unzip project
+        run: unzip -o "Freefall-Mobile (2).zip"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -21,13 +24,15 @@ jobs:
           gradle-version: "8.9"
 
       - name: Run Unit Tests
+        working-directory: Freefall-Mobile
         run: gradle test --no-daemon
 
       - name: Build Debug APK
+        working-directory: Freefall-Mobile
         run: gradle :app:assembleDebug --no-daemon
 
       - name: Package Freefall-Mobile.apk
-        run: cp app/build/outputs/apk/debug/app-debug.apk Freefall-Mobile.apk
+        run: cp Freefall-Mobile/app/build/outputs/apk/debug/app-debug.apk Freefall-Mobile.apk
 
       - uses: actions/upload-artifact@v4
         with:
