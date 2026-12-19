@@ -97,21 +97,20 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
 
-          database = Path("Freefall-Mobile/database/src/main/kotlin/com/freefall/database/LocalJsonDatabase.kt")
-          source = database.read_text()
-          source = re.sub(
-              r'appendText\(json\.encodeToString\((msg|ev)\) \+ "\s*"\)',
-              lambda match: 'appendText(json.encodeToString(' + match.group(1) + ') + "\\n")',
-              source,
-          )
-          database.write_text(source)
+          db = Path("Freefall-Mobile/database/src/main/kotlin/com/freefall/database/LocalJsonDatabase.kt")
+          text = db.read_text()
+          broken = ' + "' + chr(10) + '")'
+          fixed = ' + "\\n")'
+          assert text.count(broken) == 2, "Expected two broken JSONL newline literals"
+          db.write_text(text.replace(broken, fixed))
 
           agent = Path("Freefall-Mobile/agent/src/main/kotlin/com/freefall/agent/FreefallAndroidBrain.kt")
-          source = agent.read_text()
-          source = re.sub(r'joinToString\("\s*"\)', 'joinToString("\\n")', source)
-          agent.write_text(source)
+          text = agent.read_text()
+          broken = 'joinToString("' + chr(10) + '")'
+          fixed = 'joinToString("\\n")'
+          assert text.count(broken) == 2, "Expected two broken joinToString newline literals"
+          agent.write_text(text.replace(broken, fixed))
           PY
 
       - name: Set up JDK 17
