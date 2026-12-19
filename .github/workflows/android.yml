@@ -3,38 +3,118 @@ name: Build Freefall-Mobile APK
 on:
   push:
     branches: [ main, master ]
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Unzip project
+      - name: Extract Android project
         run: unzip -o "Freefall-Mobile (2).zip"
 
-      - uses: actions/setup-java@v4
+      # Repair the malformed parser contained in the uploaded source archive.
+      - name: Fix Kotlin line parser
+        shell: bash
+        run: |
+          cat > "Freefall-Mobile/planner/src/main/kotlin/com/freefall/planner/LineParser.kt" <<'KOTLIN'
+          package com.freefall.planner
+
+          import com.freefall.core.ActionType
+          import com.freefall.core.PlannedAction
+
+          /** Streaming one-command-per-line parser. */
+          class LineParser {
+              private val buf = StringBuilder()
+
+              fun feed(chunk: String): List<PlannedAction> {
+                  buf.append(chunk)
+                  val out = mutableListOf<PlannedAction>()
+                  while (true) {
+                      val newlineIndex = buf.indexOf("\\n")
+                      if (newlineIndex < 0) break
+                      val line = buf.substring(0, newlineIndex).removeSuffix("\\r").trim()
+                      buf.delete(0, newlineIndex + 1)
+                      parseLine(line)?.let(out::add)
+                  }
+                  return out
+              }
+
+              fun flush(): List<PlannedAction> {
+                  val remaining = buf.toString().trim()
+                  buf.clear()
+                  return listOfNotNull(parseLine(remaining))
+              }
+
+              fun parseLine(line: String): PlannedAction? {
+                  val normalized = line.trim()
+                  if (normalized.isBlank() || normalized.startsWith("#")) return null
+
+                  val parts = normalized.split(Regex("\\\\s+"), limit = 2)
+                  val verb = parts.first().lowercase()
+                  val rest = parts.getOrNull(1).orEmpty().trim()
+                  val argument = rest.removeSurrounding("\\\"")
+
+                  return when (verb) {
+                      "click", "tap" -> {
+                          val values = rest.split(Regex("\\\\s+")).mapNotNull { it.toFloatOrNull() }
+                          if (values.size >= 2) {
+                              PlannedAction(
+                                  ActionType.CLICK,
+                                  "Tap (${values[0].toInt()},${values[1].toInt()})",
+                                  x = values[0],
+                                  y = values[1]
+                              )
+                          } else {
+                              PlannedAction(ActionType.CLICK, "Tap \\\"$argument\\\"", targetText = argument)
+                          }
+                      }
+                      "scroll" -> if (rest.equals("up", ignoreCase = true)) {
+                          PlannedAction(ActionType.SCROLL, "Scroll up", dy = 600f)
+                      } else {
+                          PlannedAction(ActionType.SCROLL, "Scroll down", dy = -600f)
+                      }
+                      "type" -> PlannedAction(ActionType.TYPE, "Type \\\"$argument\\\"", text = argument)
+                      "find" -> PlannedAction(ActionType.FIND, "Find \\\"$argument\\\"", targetText = argument)
+                      "check" -> PlannedAction(ActionType.CHECK, "Check: $argument", targetText = argument)
+                      "say" -> PlannedAction(ActionType.SAY, argument, text = argument)
+                      "launch" -> PlannedAction(ActionType.LAUNCH_APP, "Launch $argument", targetText = argument)
+                      "back" -> PlannedAction(ActionType.BACK, "Navigate back")
+                      "home" -> PlannedAction(ActionType.HOME, "Go home")
+                      else -> null
+                  }
+              }
+          }
+          KOTLIN
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
 
-      - name: Run Unit Tests
+      - name: Run unit tests
         working-directory: Freefall-Mobile
-        run: gradle test --no-daemon
+        run: gradle test --continue --no-daemon
 
       - name: Build Debug APK
         working-directory: Freefall-Mobile
         run: gradle :app:assembleDebug --no-daemon
 
-      - name: Package Freefall-Mobile.apk
-        run: cp Freefall-Mobile/app/build/outputs/apk/debug/app-debug.apk Freefall-Mobile.apk
-
-      - uses: actions/upload-artifact@v4
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: Freefall-Mobile-APK
-          path: Freefall-Mobile.apk
+          path: Freefall-Mobile/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
